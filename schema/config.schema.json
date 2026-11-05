@@ -1,0 +1,390 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://artisan.com.my/conveyor/config.schema.json",
+  "title": "Conveyor project contract",
+  "description": "Everything specific to one repository. The engine holds no project facts; this file supplies them, and names skills the repo already owns wherever a procedure is needed.",
+  "type": "object",
+  "required": ["version", "runner", "tracker", "scm", "workspace", "stages", "release", "autonomy"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "const": 1 },
+
+    "runner": {
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1,
+          "description": "Identifies this runner's claims in the tracker." },
+        "mode": { "const": "sequential",
+          "description": "The only supported mode. One ticket, start to finish, then the next." },
+        "max_tickets_per_tick": { "type": "integer", "minimum": 1, "maximum": 5, "default": 1 },
+        "hard_timeout_minutes": { "type": "integer", "minimum": 5, "maximum": 240, "default": 90,
+          "description": "Wall clock, enforced by the runner rather than trusted to the model." }
+      }
+    },
+
+    "tracker": {
+      "type": "object",
+      "required": ["provider", "queue", "classify", "states", "labels"],
+      "additionalProperties": false,
+      "properties": {
+        "provider": { "enum": ["jira", "gitlab", "github"] },
+        "queue": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "jql": { "type": "string" },
+            "query": { "type": "string" }
+          }
+        },
+        "classify": {
+          "type": "object",
+          "description": "Cheap pass over ticket TEXT only. Issue type is deliberately not trusted; evidence shape decides how green is defined.",
+          "required": ["shapes"],
+          "additionalProperties": false,
+          "properties": {
+            "model": { "enum": ["haiku", "sonnet"], "default": "haiku" },
+            "shapes": {
+              "type": "object",
+              "required": ["has_ac", "has_repro", "neither"],
+              "additionalProperties": false,
+              "properties": {
+                "has_ac": { "const": "ac_mapped_green" },
+                "has_repro": { "const": "regression_green" },
+                "neither": { "enum": ["comment_once_and_skip", "skip_silently"] }
+              }
+            },
+            "also_reads": {
+              "type": "array",
+              "items": { "enum": ["blocked_by_links", "parent_key", "story_points"] },
+              "description": "Free in the same read. Not separate stages."
+            },
+            "needs_detail_label": { "type": "string" },
+            "exclude_from_abstention_metric": { "type": "boolean", "default": true }
+          }
+        },
+        "states": {
+          "type": "object",
+          "description": "Engine state -> the tracker's own transition names.",
+          "additionalProperties": { "type": "string" },
+          "properties": {
+            "claimed": { "type": "string" },
+            "pr_open": { "type": "string" },
+            "needs_human": { "type": "string" }
+          }
+        },
+        "labels": {
+          "type": "object",
+          "required": ["claim_prefix"],
+          "additionalProperties": false,
+          "properties": {
+            "claim_prefix":  { "type": "string" },
+            "approve_plan":  { "type": "string" },
+            "approve_push":  { "type": "string" },
+            "hold":          { "type": "string" },
+            "awaiting_plan": { "type": "string" },
+            "awaiting_push": { "type": "string" }
+          }
+        },
+        "progress_comment": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "marker":  { "type": "string", "description": "HTML comment marker so one comment is amended rather than many appended." }
+          }
+        },
+        "ops_ticket": { "type": "string",
+          "description": "One fixed ticket. Every run appends a comment: what it did, the outcome, and when the next run is due. That last field is what makes the log readable as a liveness signal." }
+      }
+    },
+
+    "scm": {
+      "type": "object",
+      "required": ["provider", "default_base", "protected", "branch_template"],
+      "additionalProperties": false,
+      "properties": {
+        "provider": { "enum": ["gitlab", "github"] },
+        "remote": { "type": "string", "default": "origin" },
+        "default_base": { "type": "string" },
+        "protected": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "branch_template": { "type": "string",
+          "description": "Placeholders: {ticket}, {ticket_lower}, {slot}." },
+        "wip_ref_template": { "type": "string",
+          "description": "Where a parked branch lives so its slot can be released." },
+        "pr": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "target": { "type": "string" },
+            "reviewers": { "type": "array", "items": { "type": "string" } },
+            "body": { "enum": ["least_confident_first", "plain"], "default": "least_confident_first" }
+          }
+        }
+      }
+    },
+
+    "workspace": {
+      "type": "object",
+      "required": ["provider"],
+      "additionalProperties": false,
+      "properties": {
+        "provider": { "enum": ["worktree-pool", "worktree-ephemeral", "single"] },
+        "app_subdir": { "type": "string",
+          "description": "Where composer/artisan run, if not the repo root. Applies to every provider." },
+        "pool": {
+          "type": "object",
+          "required": ["script", "refresh", "claim", "release"],
+          "additionalProperties": false,
+          "properties": {
+            "slots":   { "type": "integer", "minimum": 1, "maximum": 10 },
+            "script":  { "type": "string" },
+            "refresh": { "type": "string" },
+            "claim":   { "type": "string" },
+            "release": { "type": "string" },
+            "sync_deps": { "type": "string",
+              "description": "Run when a lockfile diverges from what the slot has installed." }
+          }
+        },
+        "ephemeral": {
+          "type": "object",
+          "required": ["root"],
+          "additionalProperties": false,
+          "properties": {
+            "root": { "type": "string" },
+            "setup": { "type": "string" },
+            "keep_on_park": { "type": "boolean", "default": true }
+          }
+        },
+        "single": {
+          "type": "object",
+          "required": ["path"],
+          "additionalProperties": false,
+          "properties": {
+            "path": { "type": "string", "description": "A dedicated clone. NOT a checkout anyone works in." },
+            "base_refresh": { "type": "string" },
+            "require_clean": { "type": "boolean", "default": true },
+            "restore_branch": { "type": "boolean", "default": true }
+          }
+        }
+      },
+      "allOf": [
+        { "if": { "properties": { "provider": { "const": "worktree-pool" } } },
+          "then": { "required": ["pool"], "not": { "anyOf": [ { "required": ["ephemeral"] }, { "required": ["single"] } ] } } },
+        { "if": { "properties": { "provider": { "const": "worktree-ephemeral" } } },
+          "then": { "required": ["ephemeral"], "not": { "anyOf": [ { "required": ["pool"] }, { "required": ["single"] } ] } } },
+        { "if": { "properties": { "provider": { "const": "single" } } },
+          "then": { "required": ["single"], "not": { "anyOf": [ { "required": ["pool"] }, { "required": ["ephemeral"] } ] } } }
+      ]
+    },
+
+    "preflight": {
+      "type": "object",
+      "description": "Checked BEFORE claiming. Failure is a tick no-op, never a ticket park.",
+      "additionalProperties": false,
+      "properties": {
+        "services": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "probe"],
+            "additionalProperties": false,
+            "properties": {
+              "name":  { "type": "string" },
+              "probe": { "type": "string" },
+              "start": { "type": "string", "description": "Command, or skill:<name> to delegate to a skill the repo owns." }
+            }
+          }
+        },
+        "on_fail": { "enum": ["abort_tick", "warn"], "default": "abort_tick" }
+      }
+    },
+
+    "triage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "enum": ["auto", "always_plan", "never_plan"], "default": "auto" },
+        "plan_when": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "story_points_gte": { "type": "integer" },
+            "touches_migration": { "type": "boolean" },
+            "touches_files_gt": { "type": "integer" },
+            "crosses_module_boundary": { "type": "boolean" },
+            "label_any_of": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "escalate_once": { "type": "boolean", "default": true }
+      }
+    },
+
+    "stages": {
+      "type": "object",
+      "required": ["implement", "review", "test"],
+      "additionalProperties": false,
+      "properties": {
+        "implement": { "$ref": "#/$defs/stage" },
+        "review": {
+          "allOf": [{ "$ref": "#/$defs/stage" }],
+          "type": "object",
+          "properties": {
+            "max_fix_loops": { "type": "integer", "minimum": 0, "maximum": 3, "default": 2 },
+            "block_on": { "type": "array", "items": { "enum": ["blocker", "major", "minor", "nit"] } }
+          }
+        },
+        "test": {
+          "type": "object",
+          "required": ["command"],
+          "additionalProperties": false,
+          "properties": {
+            "command": { "type": "string" },
+            "database": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name_template": { "type": "string", "description": "Per slot. Never the shared dev database." },
+                "migrate_fresh": { "type": "boolean", "default": true },
+                "seed": { "type": "string" }
+              }
+            },
+            "retry_failed_once": { "type": "boolean", "default": true },
+            "known_flaky": { "type": "array", "items": { "type": "string" } },
+            "happy_path_only": { "type": "boolean", "default": true },
+            "coverage_of_ac": { "enum": ["required", "preferred", "off"], "default": "required" },
+            "classify_red": {
+              "type": "object",
+              "description": "Only assertion failures may spend a fix loop. Everything else aborts the tick.",
+              "additionalProperties": false,
+              "properties": {
+                "infra_signatures": { "type": "array", "items": { "type": "string" },
+                  "description": "Regexes matched against failure output." },
+                "on_infra": { "enum": ["abort_tick", "fix_loop"], "default": "abort_tick" },
+                "on_assertion": { "const": "fix_loop" }
+              }
+            }
+          }
+        },
+        "build": {
+          "type": "object",
+          "required": ["command"],
+          "additionalProperties": false,
+          "properties": {
+            "command": { "type": "string" },
+            "when": { "type": "string" }
+          }
+        },
+        "impact": { "$ref": "#/$defs/stage" }
+      }
+    },
+
+    "env": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "example_file": { "type": "string" },
+        "provisioned_by": { "const": "human",
+          "description": "The engine never invents or reuses a secret. A ticket needing an unprovisioned key parks naming the key." }
+      }
+    },
+
+    "git": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "identity": {
+          "type": "object",
+          "required": ["name", "email"],
+          "additionalProperties": false,
+          "properties": { "name": { "type": "string" }, "email": { "type": "string" } }
+        },
+        "co_author": { "type": "string" }
+      }
+    },
+
+    "release": {
+      "type": "object",
+      "description": "Branching and release conventions. Named 'release' rather than 'cicd' because what matters is the contract, not whether a pipeline exists.",
+      "required": ["contract", "on_missing"],
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "skill": { "type": "string" },
+              "file": { "type": "string" }
+            }
+          }
+        },
+        "on_missing": { "enum": ["stop", "ask"], "default": "stop",
+          "description": "Never 'improvise'. No contract, no push." },
+        "pipeline": {
+          "type": "object",
+          "description": "Omit entirely when the repo has no CI pipeline.",
+          "additionalProperties": false,
+          "properties": {
+            "wait_for_green": { "type": "boolean" },
+            "timeout_minutes": { "type": "integer" }
+          }
+        }
+      }
+    },
+
+    "autonomy": {
+      "type": "object",
+      "required": ["plan_approval", "push", "pr", "gate_channel"],
+      "additionalProperties": false,
+      "properties": {
+        "plan_approval": { "enum": ["gated", "auto"] },
+        "push": { "enum": ["gated", "auto"] },
+        "pr": { "enum": ["gated", "auto"] },
+        "on_protected": { "const": "always_gated" },
+        "gate_channel": { "enum": ["tracker", "prompt", "auto"],
+          "description": "Scheduled runs force 'tracker' — a gate is a clean stop with a durable question, not a blocking prompt." },
+        "always_gated_paths": { "type": "array", "items": { "type": "string" } },
+        "rung": { "type": "integer", "minimum": 0, "maximum": 4,
+          "description": "Trust ladder position. 0 shadow, 1 suggest, 2 branch, 3 gated, 4 auto." }
+      }
+    },
+
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "wip_open_mrs": { "type": "integer", "minimum": 1, "default": 3,
+          "description": "Do not claim while this many Conveyor MRs sit unreviewed. The pipeline throttles on human capacity." },
+        "park_ttl_days": { "type": "integer", "minimum": 1, "default": 5 },
+        "stop_file": { "type": "string" },
+        "stop_label": { "type": "string" }
+      }
+    },
+
+    "store": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "runs": { "type": "string",
+          "description": "MUST be outside any workspace. A slot reset would delete the resume state gates depend on." },
+        "retain_days": { "type": "integer", "minimum": 7 }
+      }
+    }
+  },
+
+  "$defs": {
+    "stage": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "skill": { "type": ["string", "null"] },
+        "model": { "enum": ["haiku", "sonnet", "opus"] },
+        "when":  { "type": "string" }
+      }
+    }
+  }
+}

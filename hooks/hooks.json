@@ -1,0 +1,56 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/lib/guard.js\" attest" }
+        ]
+      }
+    ],
+
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command",
+            "if": "Bash(git push *)",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/lib/guard.js\" push" },
+          { "type": "command",
+            "if": "Bash(git commit *)",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/lib/guard.js\" commit" },
+          { "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/lib/guard.js\" destructive" }
+        ]
+      },
+      {
+        "matcher": "mcp__.*",
+        "hooks": [
+          { "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/lib/guard.js\" mcp-write" }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          { "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/lib/guard.js\" write" }
+        ]
+      }
+    ],
+
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command",
+            "if": "Bash(*artisan test*)",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/lib/guard.js\" record-test" },
+          { "type": "command",
+            "if": "Bash(*phpunit*)",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/lib/guard.js\" record-test" }
+        ]
+      }
+    ]
+  }
+}

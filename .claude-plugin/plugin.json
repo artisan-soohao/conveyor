@@ -1,0 +1,11 @@
+{
+  "name": "conveyor",
+  "displayName": "Conveyor",
+  "version": "0.1.0",
+  "description": "Drains a tracker queue into open merge requests, sequentially, and abstains loudly when it cannot.",
+  "author": {
+    "name": "Artisan",
+    "email": "soohao@artisan.com.my"
+  },
+  "license": "UNLICENSED"
+}

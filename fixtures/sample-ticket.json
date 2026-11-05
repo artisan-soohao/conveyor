@@ -1,0 +1,9 @@
+{
+  "key": "FIX-1",
+  "summary": "Trim whitespace from product SKU before it is saved",
+  "description": "Sellers sometimes paste a SKU from a spreadsheet with leading or trailing spaces, and it gets stored as-is, which breaks exact-match SKU lookups elsewhere in the app.\n\nAcceptance criteria:\n- Given a product is saved with a SKU of \" ABC-123 \" (leading and trailing spaces), the stored SKU is \"ABC-123\".\n- Given a product is saved with a SKU that is only whitespace (e.g. \"   \"), validation rejects it as required, rather than saving an empty SKU.\n- Given a product is saved with a SKU that has no leading/trailing whitespace, behaviour is unchanged.",
+  "labels": [],
+  "blocked_by": [],
+  "parent_key": null,
+  "story_points": 1
+}

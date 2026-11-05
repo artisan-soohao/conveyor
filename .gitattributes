@@ -1,0 +1,7 @@
+# Hook scripts must keep LF endings: CRLF breaks the shebang under Git Bash,
+# and doctor blocks on it.
+*.js  text eol=lf
+*.sh  text eol=lf
+*.yml text eol=lf
+*.md  text eol=lf
+*.json text eol=lf

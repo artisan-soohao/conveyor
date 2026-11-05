@@ -1,0 +1,5 @@
+.conveyor/STOP
+*.log
+
+# delivery artifact — safe to delete
+*.tar.gz

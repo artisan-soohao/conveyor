@@ -1,0 +1,193 @@
+# .conveyor/config.yml — Book Capital / KotaBuku (Jira project KB)
+#
+# Every value here is a fact about THIS repo. The engine holds none of them.
+# Where a procedure is needed, this file names a skill the repo already owns
+# rather than describing the procedure again.
+#
+# Validate with: /conveyor:doctor
+version: 1
+
+runner:
+  id: soohao-desktop
+  mode: sequential            # the only mode
+  max_tickets_per_tick: 1     # raise only once cost per ticket is known
+  hard_timeout_minutes: 90    # wall clock, enforced by the runner not the model
+
+tracker:
+  provider: jira
+
+  queue:
+    # Everything assigned to me, whatever type it is. Teams use issue types
+    # differently, so type is not a trustworthy signal — tracker.classify
+    # sorts by what evidence a ticket actually carries.
+    jql: >
+      project = KB AND assignee = currentUser()
+      AND statusCategory != Done
+      AND labels NOT IN ("conveyor:hold", "conveyor:needs-detail")
+      ORDER BY priority DESC, created ASC
+
+  classify:
+    model: haiku              # ticket TEXT only. no repo, no subagents.
+    shapes:
+      has_ac:    ac_mapped_green      # every criterion maps to a test
+      has_repro: regression_green     # test fails on base, passes on branch
+      neither:   comment_once_and_skip
+    also_reads:               # free in the same read, not separate stages
+      - blocked_by_links      # unresolved blocker -> note, skip, next
+      - parent_key            # a sub-task is worked as its own unit
+      - story_points
+    needs_detail_label: "conveyor:needs-detail"
+    exclude_from_abstention_metric: true   # queue hygiene, not a miss
+
+  states:
+    claimed:     "In Progress"
+    pr_open:     "In Review"
+    needs_human: "Blocked"
+
+  labels:
+    claim_prefix:  "conveyor:claim:"
+    approve_plan:  "conveyor:plan-ok"
+    approve_push:  "conveyor:push-ok"
+    hold:          "conveyor:hold"
+    awaiting_plan: "conveyor:awaiting-plan-ok"
+    awaiting_push: "conveyor:awaiting-push-ok"
+
+  progress_comment:
+    enabled: true
+    marker: "<!-- conveyor:devnote -->"   # one comment, amended
+
+  # One fixed ticket. A comment per run: what it did, outcome, next run due.
+  # That last field is what makes this readable as a liveness signal.
+  # TODO: replace with a real ticket key you create for this purpose.
+  ops_ticket: "KB-1"
+
+scm:
+  provider: gitlab
+  remote: origin
+  default_base: production_2026
+  protected: [production_2026, dev_2026_v2, main, master]
+  branch_template: "agmo/{ticket_lower}"
+  wip_ref_template: "refs/conveyor/wip/{ticket_lower}"
+  pr:
+    target: production_2026
+    reviewers: []             # you review at rungs 0-2. add Ramzi at rung 3.
+    body: least_confident_first
+
+workspace:
+  provider: worktree-pool
+  app_subdir: core            # git at root; composer/artisan/npm here
+  pool:
+    slots: 3                  # working + parked + spare
+    script: "~/Herd/.kb-pool-bin/kb-pool.sh"
+    refresh: "{script} refresh"
+    claim:   "{script} claim {ticket_lower}"
+    release: "{script} release {slot}"
+    # Run when composer.lock / package-lock.json diverge from what the slot
+    # has installed. Cuts both ways: a branch that adds a package, and a base
+    # branch that gains one.
+    sync_deps: "cd core && composer install --no-interaction --no-progress && npm ci"
+
+preflight:
+  services:
+    - name: mysql
+      probe: "cd core && php artisan db:monitor"
+    - name: elasticsearch
+      probe: "curl -sf localhost:9200/_cluster/health"
+      start: "skill:local-elastic"
+  on_fail: abort_tick         # a tick no-op, never a ticket park
+
+triage:
+  mode: auto
+  plan_when:
+    story_points_gte: 3
+    touches_migration: true
+    touches_files_gt: 8
+    crosses_module_boundary: true
+    label_any_of: [needs-design]
+  escalate_once: true
+
+stages:
+  implement:
+    skill: laravel-implementation-standards
+    model: opus
+
+  review:
+    skill: laravel-code-review
+    model: opus
+    max_fix_loops: 2
+    block_on: [blocker]
+
+  test:
+    # NOT --parallel: paratest needs pcntl, which Windows PHP does not have.
+    command: "cd core && php artisan test"
+    database:
+      name_template: "kb_test_{slot}"   # per slot, and never the dev database
+      migrate_fresh: true
+      # TODO verify this seeder exists. If the suite seeds differently, or not
+      # at all, replace or remove this — the green definition depends on it.
+      seed: "cd core && php artisan db:seed --class=TestSeeder"
+    retry_failed_once: true   # classify flake vs real before spending a loop
+    known_flaky: []           # quarantine list; growth here is a signal
+    happy_path_only: true
+    coverage_of_ac: required
+    classify_red:
+      infra_signatures:
+        - "SQLSTATE\\[HY000\\] \\[2002\\]"      # mysql unreachable
+        - "SQLSTATE\\[HY000\\] \\[1049\\]"      # unknown database
+        - "cURL error (7|28)"                   # connection refused / timeout
+        - "No alive nodes found"                # elasticsearch down
+        - "Class \".*\" not found"              # vendor out of sync
+        - "Failed to open stream: No such file" # missing config/env
+        - "could not find driver"
+      on_infra: abort_tick    # no self-heal; preflight already tried
+      on_assertion: fix_loop
+
+  build:
+    command: "cd core && npm run production"   # Laravel Mix
+    when: touches_frontend
+
+  impact:
+    skill: code-impact-analyzer
+    when: touches_shared_module
+
+env:
+  example_file: core/.env.example
+  provisioned_by: human
+
+git:
+  identity:                   # a service account, NOT your own identity
+    name: "Conveyor (KB)"
+    email: "conveyor@artisan.com.my"
+  co_author: "Soo Hao <soohao@artisan.com.my>"
+
+release:
+  contract:
+    - skill: kb-git-release-flow
+    - file: "CLAUDE.md#release"
+  on_missing: stop            # no contract, no push. never improvise.
+  # No pipeline block: this repo has no .gitlab-ci.yml, so stages.test is the
+  # only automated gate there is.
+
+autonomy:
+  rung: 0                     # shadow. writes nothing anywhere.
+  plan_approval: gated
+  push:          gated
+  pr:            gated
+  on_protected:  always_gated
+  gate_channel:  tracker      # async: comment + label, never a blocking prompt
+  always_gated_paths:
+    - "**/migrations/**"
+    - "**/composer.lock"
+    - "**/package-lock.json"
+    - "core/app/**/Payment*/**"
+    - "core/app/**/Auth*/**"
+
+limits:
+  wip_open_mrs: 3
+  park_ttl_days: 5
+  stop_file: ".conveyor/STOP"
+  stop_label: "conveyor:stop"
+
+store:
+  runs: "~/.conveyor/runs"    # outside every workspace, deliberately
+  retain_days: 60

@@ -1,0 +1,15 @@
+{
+  "name": "artisan-tools",
+  "owner": {
+    "name": "Artisan",
+    "email": "soohao@artisan.com.my"
+  },
+  "plugins": [
+    {
+      "name": "conveyor",
+      "source": "./",
+      "description": "Drains a tracker queue into open merge requests, sequentially, and abstains loudly when it cannot.",
+      "version": "0.1.0"
+    }
+  ]
+}
