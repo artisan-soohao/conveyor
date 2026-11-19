@@ -9,10 +9,14 @@
  *                findings are fixed, ticket goals are delivered. Test evidence is
  *                checked against the commands the verifier actually ran (stream-json
  *                transcript), not against what it says it ran.
- *   2. REVIEW  — the reviewer reads only what changed since the last reviewed head
- *                (the delta), with the ledger in hand, and reports NEW defects, each
- *                with the proof that would show it fixed.
- *   3. VERDICT — PASS only when no BLOCKING finding and no goal is left unproven.
+ *   2. AUDIT   — an independent auditor judges whether each proof produced this round is
+ *                CORRECT: does the test exercise the failure scenario, would it fail with
+ *                the fix reverted, did it really run and pass, does it match what the item
+ *                required. A rejected proof puts the item back to unproven.
+ *   3. REVIEW  — a code review, only where there is unreviewed code: the first round, or
+ *                new work pushed after a PASS (or --full-review). A round after a BLOCK is
+ *                a fix round: judged on its proofs, not re-reviewed for new problems.
+ *   4. VERDICT — PASS only when no BLOCKING finding and no goal is left unproven.
  *
  * The ledger persists per branch under <git-common-dir>/kb-review/ledger/, so a BLOCK
  * on one push is carried into the next push (or the next Conveyor fix loop), and a
@@ -21,7 +25,7 @@
  * Usage:
  *   node engine.js run   --repo <dir> --base <ref> --head <ref> --key <branch>
  *                        [--ticket KB-1] [--report <file>] [--json <file>]
- *                        [--require-goals] [--strict]
+ *                        [--require-goals] [--strict] [--full-review]
  *   node engine.js goals --repo <dir> --ticket KB-1 --file goals.json
  *   node engine.js status --repo <dir> --key <branch>
  *   node engine.js waive --repo <dir> --key <branch> --id F3 --reason "..."   (humans only)
@@ -106,6 +110,15 @@ const VERIFY_SCHEMA = {
     } } },
   },
 };
+const AUDIT_SCHEMA = {
+  type: 'object', required: ['audits'],
+  properties: {
+    audits: { type: 'array', items: { type: 'object', required: ['id', 'verdict', 'reason'], properties: {
+      id: { type: 'string' }, verdict: { enum: ['accept', 'reject'] }, reason: { type: 'string' },
+    } } },
+    notes: { type: 'array', items: { type: 'string' } },
+  },
+};
 const REVIEW_SCHEMA = {
   type: 'object', required: ['findings', 'least_confident'],
   properties: {
@@ -135,7 +148,9 @@ function runAgent({ prompt, schema, model, tools, allowed, label, addDirs }) {
     '--output-format', 'stream-json', '--verbose'];
   for (const d of addDirs || []) a.push('--add-dir', d);
   log(`${label}: running ${model} (${CFG.effort})...`);
-  const r = spawnSync(CFG.claude, a, {
+  // A .js "claude" (test stub) runs under this node.
+  const [bin, binArgs] = /\.js$/i.test(CFG.claude) ? [process.execPath, [CFG.claude, ...a]] : [CFG.claude, a];
+  const r = spawnSync(bin, binArgs, {
     cwd: repo, input: prompt, encoding: 'utf8', env: childEnv,
     timeout: CFG.timeoutS * 1000, maxBuffer: 512 * 1024 * 1024, windowsHide: true,
   });
@@ -181,7 +196,7 @@ function checkEvidence(item, v, bash, head) {
   if (ref) {
     if (!observed) return { ...v, status: 'unproven', evidence: `harness: claimed test "${ref}" was never run. ` + v.evidence };
     if (!testRunPassed(observed)) return { ...v, status: 'unproven', evidence: `harness: test "${ref}" was run but did not pass. ` + v.evidence };
-    return v;
+    return { ...v, _observed: { command: observed.command, output_tail: (observed.output || '').slice(-1500) } };
   }
   if (needTest) return { ...v, status: 'unproven', evidence: 'harness: proof type is test but no test_ref was given. ' + v.evidence };
   const cites = (v.evidence_files || []).map(s => s.replace(/:\d+(-\d+)?$/, ''));
@@ -247,6 +262,11 @@ function cmdRun() {
     : linear ? 'no new commits since the last round' : `full ${base.slice(0, 8)}..${head.slice(0, 8)} (round ${R})`;
 
   const envProblems = [];
+  const freshlyProven = []; // items the verifier proved THIS round — each one goes to the proof audit
+  // Code review only where there is unreviewed code: the first round, or new work pushed after a
+  // PASS. A round after a BLOCK is a fix round: it is judged on its proofs, not re-reviewed.
+  const prev = ledger.rounds.length ? ledger.rounds[ledger.rounds.length - 1] : null;
+  const codeReview = args['full-review'] === true || !prev || (prev.verdict === 'PASS' && last !== head);
 
   // 1. VERIFY
   const toVerify = ledger.items.filter(i =>
@@ -255,7 +275,7 @@ function cmdRun() {
   if (toVerify.length) {
     const tc = CFG.testCmd;
     const allowed = ['Read', 'Grep', 'Glob', 'Bash(cd:*)', 'Bash(git diff:*)', 'Bash(git show:*)',
-      'Bash(git log:*)', `Bash(${tc}:*)`, `Bash(cd ${CFG.testCwd} && ${tc}:*)`, 'Bash(vendor/bin/phpunit:*)'];
+      'Bash(git log:*)', 'Bash(git rev-parse:*)', `Bash(${tc}:*)`, `Bash(cd ${CFG.testCwd} && ${tc}:*)`, 'Bash(vendor/bin/phpunit:*)'];
     const res = runAgent({
       label: `verify-r${R}`, model: CFG.verifyModel, tools: ['Read', 'Grep', 'Glob', 'Bash'], allowed,
       addDirs: [STATE],
@@ -273,12 +293,39 @@ function cmdRun() {
       item.status = was === 'proven' && v.status === 'unproven' ? 'regressed' : v.status;
       Object.assign(item, { evidence: v.evidence, evidence_files: v.evidence_files || [], test_ref: v.test_ref || null });
       item.history = [...(item.history || []), { round: R, head: head.slice(0, 12), status: item.status }];
+      if (item.status === 'proven') freshlyProven.push({ item, observed: v._observed || null });
     }
   }
 
-  // 2. REVIEW (skipped when nothing new since last round)
+  // 2. PROOF AUDIT — an independent agent judges whether each fresh proof is correct
+  //    (exercises the scenario, would fail without the fix, matches what was required).
+  let auditNotes = [];
+  if (freshlyProven.length) {
+    const proofs = freshlyProven.map(({ item, observed }) => ({ ...brief(item), evidence: item.evidence,
+      evidence_files: item.evidence_files, test_ref: item.test_ref || undefined, observed_run: observed || undefined }));
+    const res = runAgent({
+      label: `audit-r${R}`, model: CFG.model, tools: ['Read', 'Grep', 'Glob'],
+      allowed: ['Read', 'Grep', 'Glob'], addDirs: [STATE], schema: AUDIT_SCHEMA,
+      prompt: render(prompt('auditor'), { TICKET: ticket || key, HEAD: head, REVIEW_DIFF: reviewDiff,
+        FULL_DIFF: fullDiff, PROOFS: '```json\n' + JSON.stringify(proofs, null, 2) + '\n```' }),
+    });
+    if (res.error) die(res.error);
+    for (const { item } of freshlyProven) {
+      const a = res.out.audits.find(x => x.id === item.id)
+        || { verdict: 'reject', reason: 'harness: auditor returned no verdict for this proof.' };
+      item.audit = { round: R, verdict: a.verdict, reason: a.reason };
+      if (a.verdict === 'reject') {
+        item.status = 'unproven';
+        item.evidence = `auditor rejected the proof: ${a.reason} (verifier said: ${item.evidence})`;
+        item.history[item.history.length - 1].status = 'unproven (proof rejected)';
+      }
+    }
+    auditNotes = res.out.notes || [];
+  }
+
+  // 3. CODE REVIEW — only on unreviewed code (see codeReview above).
   let review = { findings: [], reopen: [], least_confident: [], test_quality: 'n/a' };
-  if (!(linear && last === head)) {
+  if (codeReview && !(linear && last === head)) {
     const res = runAgent({
       label: `review-r${R}`, model: CFG.model, tools: ['Read', 'Grep', 'Glob', 'Skill'],
       allowed: ['Read', 'Grep', 'Glob', 'Skill'], addDirs: [STATE], schema: REVIEW_SCHEMA,
@@ -302,7 +349,7 @@ function cmdRun() {
     }
   }
 
-  // 3. VERDICT
+  // 4. VERDICT
   const gating = i => i.kind === 'goal' || i.severity === 'BLOCKING' || (CFG.strict && i.severity === 'SHOULD-FIX');
   const done = s => ['proven', 'waived', 'not_applicable'].includes(s);
   const blockers = ledger.items.filter(i => gating(i) && !done(i.status));
@@ -313,29 +360,30 @@ function cmdRun() {
   writeJson(keyFile(key), ledger);
   if (pass) fs.writeFileSync(treePass(tree), `${key} round ${R} ${head}\n`);
 
-  const report = renderReport({ key, ticket, R, head, rangeLabel, ledger, review, pass, blockers, noGoals, envProblems });
+  const report = renderReport({ key, ticket, R, head, rangeLabel, ledger, review, pass, blockers, noGoals, envProblems, codeReview, audited: freshlyProven.length, auditNotes });
   const reportPath = args.report ? path.resolve(args.report) : path.join(STATE, 'reports', `${keyFile(key).split(path.sep).pop().replace('.json', '')}-r${R}.md`);
   mkdirp(path.dirname(reportPath)); fs.writeFileSync(reportPath, report);
   if (args.json) writeJson(path.resolve(args.json), { verdict: pass ? 'pass' : 'blocked', round: R, head, tree,
     blockers: blockers.map(brief), items: ledger.items, nits: review.findings.filter(f => f.severity === 'NIT'),
-    least_confident: review.least_confident, test_quality: review.test_quality, env_problems: envProblems,
+    least_confident: review.least_confident, test_quality: review.test_quality, code_review: codeReview, audit_notes: auditNotes, env_problems: envProblems,
     goals_present: !noGoals, report: reportPath });
   log(`${pass ? 'PASS' : 'BLOCK'} — round ${R}, ${blockers.length} unproven gating item(s). Report: ${reportPath}`);
   process.stdout.write(reportPath + '\n');
   process.exit(pass ? 0 : 1);
 }
 
-function renderReport({ key, ticket, R, head, rangeLabel, ledger, review, pass, blockers, noGoals, envProblems }) {
-  const row = i => `| ${i.id} | ${i.kind === 'goal' ? 'GOAL' : i.severity} | ${i.status.toUpperCase()} | ${(i.file ? i.file + (i.line ? ':' + i.line : '') + ' — ' : '')}${(i.claim || '').replace(/\|/g, '\\|')} | ${(i.evidence || (i.proof && 'needs: ' + i.proof.type + ' — ' + i.proof.detail) || '').replace(/\n/g, ' ').replace(/\|/g, '\\|').slice(0, 400)} |`;
+function renderReport({ key, ticket, R, head, rangeLabel, ledger, review, pass, blockers, noGoals, envProblems, codeReview, audited, auditNotes }) {
+  const row = i => `| ${i.id} | ${i.kind === 'goal' ? 'GOAL' : i.severity} | ${i.status.toUpperCase()}${i.audit ? ` (audit r${i.audit.round}: ${i.audit.verdict})` : ''} | ${(i.file ? i.file + (i.line ? ':' + i.line : '') + ' — ' : '')}${(i.claim || '').replace(/\|/g, '\\|')} | ${(i.evidence || (i.proof && 'needs: ' + i.proof.type + ' — ' + i.proof.detail) || '').replace(/\n/g, ' ').replace(/\|/g, '\\|').slice(0, 400)} |`;
   const L = [];
   L.push(`# Review ledger — ${ticket || key}, round ${R} @ ${head.slice(0, 8)}`, '');
-  L.push(`**Verdict: ${pass ? 'PASS' : 'BLOCK'}** — reviewed ${rangeLabel}.`, '');
+  L.push(`**Verdict: ${pass ? 'PASS' : 'BLOCK'}** — ${rangeLabel}. ${codeReview ? 'Code review: yes (unreviewed code).' : 'Fix round: proofs audited, code not re-reviewed.'} Proofs audited this round: ${audited}.`, '');
   if (noGoals) L.push('> No goal ledger for this ticket: findings were checked, but whether the ticket\'s end goal is met was NOT verified. Add one with `engine.js goals --ticket ...`.', '');
   if (envProblems.length) L.push('> Environment problems while verifying (not code failures):', ...envProblems.map(e => `> - ${e}`), '');
   if (blockers.length) L.push('## Still unproven (blocking)', '', ...blockers.map(i => `- **${i.id}** ${i.claim}${i.failure_scenario ? ` — scenario: ${i.failure_scenario}` : ''}${i.proof ? ` — proof required (${i.proof.type}): ${i.proof.detail}` : ''}${i.fix ? ` — fix: ${i.fix}` : ''}`), '');
   L.push('## Ledger', '', '| id | severity | status | item | evidence |', '|---|---|---|---|---|', ...ledger.items.map(row), '');
   const nits = review.findings.filter(f => f.severity === 'NIT');
   if (nits.length) L.push('## Nits (not tracked)', '', ...nits.map(f => `- ${f.file}${f.line ? ':' + f.line : ''} — ${f.claim}`), '');
+  if ((auditNotes || []).length) L.push('## Proof auditor notes', '', ...auditNotes.map(s => `- ${s}`), '');
   if ((review.least_confident || []).length) L.push('## Least confident', '', ...review.least_confident.map(s => `- ${s}`), '');
   L.push('', pass ? 'VERDICT: PASS' : 'VERDICT: BLOCK');
   return L.join('\n') + '\n';

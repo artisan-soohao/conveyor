@@ -44,5 +44,14 @@ not appear in the log, or that did not pass, is automatically downgraded to `unp
 Default to `unproven`. A false `proven` lets a broken change ship; a false `unproven` costs one
 more fix round. Do not guess.
 
+## Shell rules (enforced — anything else is refused)
+
+Read files with Read/Grep/Glob, never `cat`/`grep`/`head` in the shell. The shell only accepts, one
+command per call, nothing chained with `&&`, `;` or `|`:
+- the test command, exactly: `{{TEST_CMD}} ...` (optionally prefixed `cd {{TEST_CWD}} && `)
+- `git diff ...`, `git show ...`, `git log ...`, `git rev-parse ...`
+A "permission denied" result means you used another form — retry in the allowed form. It is NOT an
+environment problem; never report it as `env_problem`.
+
 If a test fails for an environmental reason (database down, missing extension, connection refused),
 mark the item `unproven` and set `env_problem` to the error line — do not call it a code failure.

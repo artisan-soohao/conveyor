@@ -247,8 +247,12 @@ test can observe. Record `journal.js set review.start_sha "$(git rev-parse HEAD)
      --key "<branch>" --ticket <KEY> --require-goals \
      --json "$CONVEYOR_RUN_DIR/review-rN.json"
    ```
-   It verifies every open ledger item first, then reviews only the delta since
-   the previous round, then decides.
+   It verifies every open ledger item first, then has an independent auditor
+   check that each new proof is **correct** (exercises the scenario, would fail
+   with the fix reverted, really ran and passed, matches what was required — a
+   rejected proof puts the item back to unproven). Code is reviewed for new
+   problems only in the first round; a round after a block is a fix round,
+   judged on its proofs, not re-reviewed. Then it decides.
 3. Exit `0` (pass) → continue to §11.
 4. Exit `2` → a timeout or environment failure is `abort_tick`, like any infra
    failure. Anything else: stop as needs-human.
@@ -260,7 +264,10 @@ test can observe. Record `journal.js set review.start_sha "$(git rev-parse HEAD)
    - a finding on a source path → `conveyor-implementer`;
    - a finding on a test path, or a goal whose evidence says the test is missing,
      was never run, or doesn't assert the scenario → `conveyor-test-author`;
-   - a goal whose test ran and failed → `conveyor-implementer`.
+   - a goal whose test ran and failed → `conveyor-implementer`;
+   - an item whose evidence starts "auditor rejected the proof" → `conveyor-test-author`
+     when the gap is in the test (wrong scenario, too weak, missing case), else
+     `conveyor-implementer` (the code still allows the scenario).
    Never let one agent's fix touch the other's files in the same pass. Tell each
    agent the item closes only when the verifier can prove it — a fix without
    the proof the item names comes straight back. This spends one unit from

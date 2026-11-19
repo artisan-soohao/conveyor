@@ -16,6 +16,8 @@ Rules for the ledger:
   them. If you have concrete evidence the head code breaks one again, list its id in `reopen` with
   the reason.
 - Items still `open` / `unproven` are already tracked. Do NOT report them again as new findings.
+  That includes goals: code that simply doesn't deliver a `goal` yet is that goal being unproven,
+  not a new finding. Report a defect only if it is something no ledger item already covers.
 - Report only NEW defects in `findings`. On a delta round, focus on what the delta changed and
   anything the delta could have broken (callers, tests weakened, guards removed).
 
