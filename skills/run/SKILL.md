@@ -206,22 +206,72 @@ partially written — see §10's slot-hold rule), checkpoint, exit.
 Invoke `conveyor-test-author`. It can only touch test-path files
 (hook-enforced). On `blocked`: stop as needs-human, same as above.
 
-## 10. Review ⇄ fix (shared budget, max `stages.review.max_fix_loops`)
+## 10. Review ⇄ fix — the proof-ledger loop (shared budget, max `stages.review.max_fix_loops`)
 
-Invoke `conveyor-reviewer` against the full working-tree diff (source and
-tests together — review tests as carefully as source).
+Review here is the **same engine the KB pre-push hook runs**
+(`${CLAUDE_PLUGIN_ROOT}/review/engine.js`). There is one review loop, not two:
+the ledger this stage builds is the ledger the push gate later re-checks, and a
+tree that passes here passes the push instantly (the pass cache is keyed by git
+tree, so the §12 squash doesn't invalidate it).
 
-- `verdict: "pass"` → continue to §11's test run.
-- `verdict: "blocked"` → route each finding to whichever agent owns the file
-  it names: `conveyor-implementer` for a source path, `conveyor-test-author`
-  for a test path. Never let one agent's fix touch the other's files in the
-  same pass. This spends one unit from the **shared** fix-loop budget (the
-  schema defines one `max_fix_loops` field, not separate source/test
-  budgets — a red-suite assertion failure in §11 spends from this same
-  budget). `fix_loop_tests_unlocked` is never set `true` in M1: the
-  implementer never touches tests, full stop, even mid-fix-loop.
-- Budget exhausted with no pass → stop as needs-human: comment the last
-  review's findings and `least_confident`, hold the slot, checkpoint, exit.
+A round never ends on "the reviewer found nothing". It ends when a separate
+verifier has **proven**, with evidence, that every earlier finding is fixed and
+every ticket goal is delivered. Evidence is a filtered test the verifier
+actually ran and saw pass (the engine checks this against the agent's real
+command transcript, not its claim), or exact head-code lines for a code proof.
+
+**10a. Goals, once, before the first round.** Turn the ticket into a goal
+ledger — one goal per acceptance criterion (`has_ac`) or one for the
+reproduction (`has_repro`), from the classify output and the plan:
+
+```json
+{ "source": "KB-40 AC + plan", "goals": [
+  { "id": "G1", "claim": "AC1 in the ticket's words",
+    "proof": { "type": "test", "detail": "which test must pass and what it must assert" } } ] }
+```
+
+Write it to `$CONVEYOR_RUN_DIR/goals.json`, then
+`node "${CLAUDE_PLUGIN_ROOT}/review/engine.js" goals --repo "$SLOT" --ticket <KEY> --file "$CONVEYOR_RUN_DIR/goals.json"`.
+Use `proof.type: "test"` for every behavioural goal; `code` only for things no
+test can observe. Record `journal.js set review.start_sha "$(git rev-parse HEAD)"`
+(the commit the run started from) if it isn't set yet.
+
+**10b. Each round.**
+1. Commit the round locally (`git add` the touch-set,
+   `git commit -m "conveyor: <KEY> review round N"`) — the engine reviews
+   commits, and the ledger records which head each verdict was for.
+2. Run:
+   ```bash
+   node "${CLAUDE_PLUGIN_ROOT}/review/engine.js" run --repo "$SLOT" \
+     --base "$(git merge-base HEAD origin/<base branch>)" --head HEAD \
+     --key "<branch>" --ticket <KEY> --require-goals \
+     --json "$CONVEYOR_RUN_DIR/review-rN.json"
+   ```
+   It verifies every open ledger item first, then reviews only the delta since
+   the previous round, then decides.
+3. Exit `0` (pass) → continue to §11.
+4. Exit `2` → a timeout or environment failure is `abort_tick`, like any infra
+   failure. Anything else: stop as needs-human.
+5. Exit `1` (blocked) → if the JSON's `env_problems` is non-empty, items failed
+   to verify because the environment is broken: `abort_tick`, spend no budget.
+   Otherwise, for each item in `blockers` (status open / unproven / regressed),
+   hand the item **with its `proof` requirement and the verifier's `evidence`
+   text** to the agent that owns the work:
+   - a finding on a source path → `conveyor-implementer`;
+   - a finding on a test path, or a goal whose evidence says the test is missing,
+     was never run, or doesn't assert the scenario → `conveyor-test-author`;
+   - a goal whose test ran and failed → `conveyor-implementer`.
+   Never let one agent's fix touch the other's files in the same pass. Tell each
+   agent the item closes only when the verifier can prove it — a fix without
+   the proof the item names comes straight back. This spends one unit from
+   the **shared** fix-loop budget (one `max_fix_loops` field; a red-suite
+   assertion failure in §11 spends from the same budget).
+   `fix_loop_tests_unlocked` is never set `true` in M1. Go to step 1.
+- Budget exhausted with no pass → stop as needs-human: post the engine's last
+  report (the ledger table: every item, its status and evidence) plus
+  `least_confident`, hold the slot, checkpoint, exit.
+
+Never run `engine.js waive` — waiving a ledger item is a human decision.
 
 **Slot rule, restated because it matters everywhere, not just here**: M1
 **never releases a workspace slot, at any stop, for any reason** — not at
@@ -270,7 +320,9 @@ exists to catch.
   2. every AC/repro is covered — `conveyor-test-author`'s `uncovered[]` is
      empty, and for a `has_repro` ticket the regression test's base-vs-branch
      verification (fails on base, passes on branch) was actually done,
-  3. no test was weakened — `conveyor-reviewer`'s `test_quality: "adequate"`.
+  3. the end goal is proven — the last `review-rN.json` has `verdict: "pass"`,
+     `goals_present: true`, every `kind: "goal"` item `proven`, and the
+     reviewer's `test_quality` is `"adequate"` (no test weakened).
 
   If any of the three is unmet even with exit 0, this is **not** green: stop
   as needs-human, naming which of the three failed. Only if all three hold,
@@ -278,15 +330,18 @@ exists to catch.
 
 ## 12. On green: commit, report, stop
 
-1. `git add` the touch-set, `git commit` using `git.identity` (name/email)
-   and `Co-authored-by: <git.co_author>` in the message trailer. Commit is
+1. Squash the review rounds into one commit: `git reset --soft <review.start_sha>`,
+   then `git commit` using `git.identity` (name/email)
+   and `Co-authored-by: <git.co_author>` in the message trailer. The tree is
+   unchanged by the squash, so the push gate's per-tree pass cache still hits. Commit is
    not rung-gated (`checkCommit` only checks for secrets and `.env`), so this
    is safe at any `autonomy.rung`; push/MR still require rung 3 and stay
    blocked regardless.
 2. Not in fixture mode: write the full report (diff summary, review verdict +
    `least_confident`, test outcome) to the amended progress comment
    (`tracker.progress_comment.marker` — edit the existing comment, never
-   append a new one), through the redaction pass (§13). Apply label
+   append a new one), including the engine's ledger table so the human
+   reviewer sees what was proven and how, through the redaction pass (§13). Apply label
    `conveyor:m1-stopped`. **Hold the slot.**
 3. `journal.js set stage READY_FOR_RELEASE_M1_STOP`, `checkpoint-out <KEY>`.
 4. Print the hand-off: slot path, branch, how to inspect the commit. Exit.
