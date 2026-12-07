@@ -45,4 +45,27 @@ cp r3.json r4.json   # goals are re-proven on any new work
 check "$(run r4)" 0 "new work after pass: goal re-proven, review clean"
 check "$(calls reviewer r4)" 1 "code review runs on new work after a PASS"
 
+# 5. Test-evidence parsing: ANSI-coloured summaries, ";"-joined multi-test refs, re-runs.
+#    Each case gets fresh state and a fresh commit, so only the verifier's evidence decides.
+n=0
+proof() { # $1 = verifier bash runs (JSON), $2 = test_ref  -> prints G1's status
+  local st="$T/st5-$n"
+  node "$ENGINE" goals --repo . --ticket KB-1 --file goals.json --state-dir "$st" 2>/dev/null
+  printf '{"verifier":{"bash":%s,"out":{"items":[{"id":"G1","status":"proven","evidence":"ran it","test_ref":"%s"}]}},"auditor":{"out":{"audits":[{"id":"G1","verdict":"accept","reason":"ok"}]}}}' "$1" "$2" > "r5-$n.json"
+  FAKE_CLAUDE_SCRIPT="$T/r5-$n.json" node "$ENGINE" run --repo . --base main --head HEAD --key agmo/kb-1 --ticket KB-1 --require-goals --state-dir "$st" >/dev/null 2>&1
+  node "$ENGINE" status --repo . --key agmo/kb-1 --state-dir "$st" | status_of G1
+}
+next() { n=$((n+1)); echo "p$n" > f.js && git commit -qam "proof $n"; }
+A_OK='{"command":"php artisan test --filter=A::t1","output":"Tests: 1 passed"}'
+B_OK='{"command":"php artisan test --filter=B::t2","output":"Tests: 1 passed"}'
+B_BAD='{"command":"php artisan test --filter=B::t2","output":"Tests: 1 failed, 1 passed"}'
+A_FUMBLED='{"command":"php artisan test --filter=A::t1","output":"No tests found"}'
+A_ANSI='{"command":"php artisan test --filter=A::t1","output":"Tests:  \u001b[32;1m2 passed\u001b[0m"}'
+next; check "$(proof "[$A_ANSI]" 'A::t1')" proven "ANSI-coloured pass summary counts as passed"
+next; check "$(proof "[$A_OK,$B_OK]" 'A::t1 ; B::t2')" proven "multi-test ref: all run and passed"
+next; check "$(proof "[$A_OK]" 'A::t1 ; B::t2')" unproven "multi-test ref: one never run"
+next; check "$(proof "[$A_OK,$B_BAD]" 'A::t1 ; B::t2')" unproven "multi-test ref: one failed"
+next; check "$(proof "[$A_FUMBLED,$A_OK]" 'A::t1')" proven "fumbled run then passing re-run counts"
+next; check "$(proof "[$A_OK]" 'A::t1')" proven "single test ref unchanged"
+
 exit $fail
