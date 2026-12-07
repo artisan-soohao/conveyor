@@ -180,7 +180,9 @@ function runAgent({ prompt, schema, model, tools, allowed, label, addDirs }) {
 // ---------- evidence checks (harness-side, not model-side) ----------
 const isTestCmd = c => /artisan\s+test|phpunit/.test(c) || c.includes(CFG.testCmd);
 function testRunPassed(run) {
-  const o = run.output || '';
+  // `artisan test` colours its summary on Windows ("Tests: ESC[32;1m2 passed"); the ESC...m
+  // sits right before the digit and breaks the \b below, so strip ANSI codes first.
+  const o = (run.output || '').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
   if (run.isError) return false;
   // Only real failure markers — "fail 0" in a summary is not a failure.
   if (/FAILURES!|ERRORS!|Tests:\s.*\b[1-9]\d*\s+failed\b|^#?\s*fail [1-9]|^not ok |^\s*FAIL\s|No tests (executed|found)/im.test(o)) return false;
@@ -191,12 +193,30 @@ function checkEvidence(item, v, bash, head) {
   const needTest = item.proof && item.proof.type === 'test';
   const tests = bash.filter(b => isTestCmd(b.command));
   const ref = (v.test_ref || '').trim();
-  const refParts = ref.split(/::|\s+/).filter(Boolean);
-  const observed = ref && tests.find(b => refParts.every(p => b.command.includes(p)));
+  // A proof may name several tests joined with ";" (e.g. "A::t1 ; B::t2"). Each test must have been
+  // run in some test command, and every one of those runs must have passed. A single test is the
+  // one-group case and behaves exactly as before.
+  const refGroups = ref.split(';').map(g => g.split(/::|\s+/).filter(Boolean)).filter(g => g.length);
+  // The verifier may fumble a command (bad quoting, wrong cwd) and then re-run the same test, so
+  // among the runs that name a test prefer one that actually passed; fall back to the first match.
+  const runs = refGroups.map(parts => {
+    const named = tests.filter(b => parts.every(p => b.command.includes(p)));
+    return named.find(testRunPassed) || named[0];
+  });
   if (ref) {
-    if (!observed) return { ...v, status: 'unproven', evidence: `harness: claimed test "${ref}" was never run. ` + v.evidence };
-    if (!testRunPassed(observed)) return { ...v, status: 'unproven', evidence: `harness: test "${ref}" was run but did not pass. ` + v.evidence };
-    return { ...v, _observed: { command: observed.command, output_tail: (observed.output || '').slice(-1500) } };
+    const missing = refGroups.findIndex((_, i) => !runs[i]);
+    if (!refGroups.length || missing >= 0) {
+      const which = refGroups.length > 1 ? refGroups[missing].join('::') : ref;
+      return { ...v, status: 'unproven', evidence: `harness: claimed test "${which}" was never run. ` + v.evidence };
+    }
+    const failed = runs.findIndex(r => !testRunPassed(r));
+    if (failed >= 0) {
+      const which = refGroups.length > 1 ? refGroups[failed].join('::') : ref;
+      return { ...v, status: 'unproven', evidence: `harness: test "${which}" was run but did not pass. ` + v.evidence };
+    }
+    const uniq = [...new Set(runs)];
+    return { ...v, _observed: { command: uniq.map(r => r.command).join(' ;; '),
+      output_tail: uniq.map(r => (r.output || '').slice(-1500)).join('\n---\n').slice(-3000) } };
   }
   if (needTest) return { ...v, status: 'unproven', evidence: 'harness: proof type is test but no test_ref was given. ' + v.evidence };
   const cites = (v.evidence_files || []).map(s => s.replace(/:\d+(-\d+)?$/, ''));
