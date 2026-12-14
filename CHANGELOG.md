@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- `pool-bin/pool.sh` — the worktree pool script now ships with the plugin, for
+  macOS, Linux and Windows (Git Bash). Project settings live in a committed
+  `.conveyor/pool.conf` (`POOL_*`), per-machine overrides in
+  `~/.conveyor/pool.conf`; nothing KB-specific is built in any more
+  (`starters/laravel-kb.pool.conf` carries the KB values). Old `kb-pool.sh`
+  setups keep working: `KB_*` variables, `~/.kb-pool.conf` and an existing
+  `.kb-pool` state folder are still read. New `pool.sh paths` prints the
+  resolved settings.
+- `{plugin}` in any config string resolves to the installed plugin's root, so
+  `workspace.pool.script: "{plugin}/pool-bin/pool.sh"` works on every machine.
+- The launcher no longer assumes `~/Herd`: it grants the plugin, the pool's
+  slots folder and `~/.conveyor` (plus `~/Herd` if present, and any
+  `--add-dir`).
+- `pool-bin/SETUP.md` — setup steps for macOS and Windows; Herd is optional.
+
 ## 0.1.0 — M0
 
 Skeleton, contract, and enforcement. Nothing pushes; nothing writes to the

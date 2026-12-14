@@ -205,8 +205,13 @@ function checkSlotDatabases(c) {
   let dirs = [];
 
   if (w.provider === 'worktree-pool') {
-    const root = path.dirname(expand(w.pool.script).replace(/\/\.kb-pool-bin.*$/, '')) ;
-    const guesses = [path.join(os.homedir(), 'Herd', 'pool'), path.join(root, 'pool')];
+    // Ask the script where its slots are: it reads .conveyor/pool.conf, so it
+    // knows better than any guess. Fall back to the old fixed layouts.
+    const guesses = [];
+    const pr = sh(`"${expand(w.pool.script)}" paths`, { timeout: 15000 });
+    const m = pr.status === 0 && /^SLOTS_DIR=(.+)$/m.exec(pr.stdout || '');
+    if (m) guesses.push(m[1].trim());
+    guesses.push(path.join(path.dirname(REPO), 'pool'), path.join(os.homedir(), 'Herd', 'pool'));
     for (const g of guesses) {
       if (fs.existsSync(g)) {
         dirs = fs.readdirSync(g).filter(d => /^slot-/.test(d)).map(d => path.join(g, d));

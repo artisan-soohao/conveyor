@@ -11,7 +11,7 @@ the machine your code lives on.
 
 | Surface | Works? | Why |
 |---|---|---|
-| Claude Code CLI | yes | Runs natively — sees Herd, PHP, composer, the pool script |
+| Claude Code CLI | yes | Runs natively — sees PHP, composer, MySQL and the pool script |
 | Claude Desktop → **Code** | yes | Same embedded engine, also native |
 | Claude Desktop → **Cowork** | no | Isolated VM. Connected folders are mounted, but there is no PHP, no composer and no pool script in it |
 
@@ -86,7 +86,15 @@ Expect exactly four commands:
 mkdir -p ~/Herd/book-capital-e-commerce-system/.conveyor
 cp ~/Herd/conveyor/starters/laravel-kb.yml \
    ~/Herd/book-capital-e-commerce-system/.conveyor/config.yml
+cp ~/Herd/conveyor/starters/laravel-kb.pool.conf \
+   ~/Herd/book-capital-e-commerce-system/.conveyor/pool.conf
 ```
+
+The worktree pool script ships with the plugin (`pool-bin/pool.sh`) and runs
+on macOS, Linux and Windows (Git Bash); the config reaches it as
+`{plugin}/pool-bin/pool.sh`. Creating the slots is once per machine — see
+[`pool-bin/SETUP.md`](pool-bin/SETUP.md). Herd is not required: any PHP,
+composer and MySQL on `PATH` will do.
 
 Then, from that repo:
 

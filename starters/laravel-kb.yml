@@ -78,7 +78,9 @@ workspace:
   app_subdir: core            # git at root; composer/artisan/npm here
   pool:
     slots: 3                  # working + parked + spare
-    script: "~/Herd/.kb-pool-bin/kb-pool.sh"
+    # Bundled with Conveyor; reads <repo>/.conveyor/pool.conf
+    # (copy starters/laravel-kb.pool.conf there and commit it).
+    script: "{plugin}/pool-bin/pool.sh"
     refresh: "{script} refresh"
     claim:   "{script} claim {ticket_lower}"
     release: "{script} release {slot}"

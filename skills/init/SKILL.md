@@ -47,6 +47,32 @@ Ask about these, one at a time, with a recommendation each time:
 5. **Anything the probe flagged as ambiguous**, such as two plausible base
    branches.
 
+## The worktree pool, when they choose `worktree-pool`
+
+Conveyor ships its own pool script, `pool-bin/pool.sh`, for macOS, Linux and
+Windows (Git Bash). Use it; do not write a new one, and do not point the config
+at a copy outside the plugin.
+
+1. In `.conveyor/config.yml` set `workspace.pool.script: "{plugin}/pool-bin/pool.sh"`.
+   `{plugin}` resolves to the installed plugin's root on every machine.
+2. Write `.conveyor/pool.conf` from `${CLAUDE_PLUGIN_ROOT}/pool-bin/pool.conf.example`
+   (or a starter's `*.pool.conf`), filled from the probe: `POOL_BASE_BRANCH` =
+   `scm.default_base`, `POOL_APP_SUBDIR` = `app_subdir`, `POOL_BRANCH_TEMPLATE`
+   = `scm.branch_template` with `{ticket_lower}` written as `{ticket}`,
+   `POOL_TICKET_PATTERN` from the tracker project key (e.g. `kb-*`). No absolute
+   paths in it: it is committed and shared by Mac and Windows teammates alike.
+   Per-machine values (slot count, a slots folder elsewhere) go in
+   `~/.conveyor/pool.conf`.
+3. Run `bash "${CLAUDE_PLUGIN_ROOT}/pool-bin/pool.sh" preflight` from the repo,
+   then `pool.sh init` (or `pool.sh adopt --dry-run` if they already have
+   worktrees). Slots are created next to the repo, in `<parent>/pool/slot-N`.
+4. If the repo already used an older `kb-pool.sh`, keep its slots: the bundled
+   script reads the old `KB_*` settings and `~/.kb-pool.conf`, and keeps using
+   `<slots>/.kb-pool` state. Only the config's `script` line changes.
+
+Slots are git worktrees and record absolute paths, so they are never copied
+between machines: each machine runs `pool.sh init` for itself.
+
 ## Then write, and verify
 
 Write `.conveyor/config.yml`. Set `autonomy.rung: 0` and every gate to `gated`

@@ -294,6 +294,23 @@ let resolved;
 try { resolved = resolveYaml(raw); }
 catch (e) { process.stderr.write(`resolve-config: parse failed: ${e.message}\n`); process.exit(1); }
 
+// "{plugin}" in any string value is this plugin's own root, so a config can
+// name files that ship with Conveyor (pool-bin/pool.sh) without hard-coding a
+// versioned cache path that changes on every update. Forward slashes, so the
+// result works in bash on macOS, Linux and Git Bash alike.
+const PLUGIN_ROOT = path.resolve(__dirname, '..', '..', '..').replace(/\\/g, '/');
+function expandPlugin(v) {
+  if (typeof v === 'string') return v.split('{plugin}').join(PLUGIN_ROOT);
+  if (Array.isArray(v)) return v.map(expandPlugin);
+  if (v && typeof v === 'object') {
+    const o = {};
+    for (const [k, x] of Object.entries(v)) o[k] = expandPlugin(x);
+    return o;
+  }
+  return v;
+}
+resolved = expandPlugin(resolved);
+
 const json = JSON.stringify(resolved, null, 2);
 process.stdout.write(json + '\n');
 

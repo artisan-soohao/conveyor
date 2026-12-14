@@ -289,7 +289,7 @@ protect work in a slot before releasing it, and M1 has no reliable way to
 know a slot held nothing of value before this firing touched it — today's
 run might be resuming a slot a human claimed and worked by hand before M1
 ever saw it. Releasing a workspace slot is a decision only a human makes
-(via `kb-pool.sh release`/`park` directly), never something this skill
+(via `pool.sh release`/`park` directly), never something this skill
 decides on its own. Every stop simply leaves the slot's claim exactly as it
 was and says so in the journal and the report.
 

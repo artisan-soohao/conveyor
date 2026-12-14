@@ -9,7 +9,7 @@
 # in the process Claude Code is launched from. This script is that process.
 #
 # Usage:
-#   conveyor-launch.sh --repo <path> [--ticket <KEY>] [--fixture <path>] [--runs-root <path>] [--installed]
+#   conveyor-launch.sh --repo <path> [--ticket <KEY>] [--fixture <path>] [--runs-root <path>] [--add-dir <path>]... [--installed]
 #
 # Exactly one of --ticket / --fixture / neither (queue mode) is meaningful per
 # run; passing both is treated as an error rather than guessing which wins.
@@ -39,6 +39,7 @@ TICKET=""
 FIXTURE=""
 RUNS_ROOT="${HOME}/.conveyor/runs"
 USE_INSTALLED=""
+EXTRA_DIRS=()
 # bypassPermissions: nothing prompts at all. Tried the narrower path first
 # (acceptEdits + a --allowedTools allowlist scoped to exactly what M1 needs)
 # but confirmed by direct testing that a multi-pattern --allowedTools value
@@ -60,6 +61,7 @@ while [ $# -gt 0 ]; do
     --runs-root)       RUNS_ROOT="$2"; shift 2 ;;
     --installed)       USE_INSTALLED=1; shift 1 ;;
     --permission-mode) PERMISSION_MODE="$2"; shift 2 ;;
+    --add-dir)         EXTRA_DIRS+=("$2"); shift 2 ;;
     *) echo "conveyor-launch: unknown argument '$1'" >&2; exit 1 ;;
   esac
 done
@@ -120,18 +122,40 @@ cd "$REPO"
 # having already created RUNS_ROOT doesn't leave --add-dir pointed at a path
 # that only sort-of exists yet in some edge case (--runs-root overridden to
 # something not yet created).
-mkdir -p "${HOME}/Herd" "${HOME}/.conveyor"
+mkdir -p "${HOME}/.conveyor"
+
+# Directories the headless session may touch outside --repo:
+#   ~/.conveyor          run store, per-user pool.conf
+#   the plugin itself    schema, probe.js, review engine, pool-bin/pool.sh
+#   the pool's slots     wherever pool.sh says they are (it reads pool.conf)
+#   ~/Herd               only if it exists (pre-bundled-pool setups kept their
+#                        pool script and slots there)
+#   --add-dir <path>     anything else, repeatable
+ADD_DIRS=("${HOME}/.conveyor" "$PLUGIN_ROOT")
+if [ -n "$USE_INSTALLED" ]; then
+  for d in "${HOME}"/.claude/plugins/cache/*/conveyor; do
+    [ -d "$d" ] && ADD_DIRS+=("$d")
+  done
+fi
+SLOTS_DIR="$(bash "$PLUGIN_ROOT/pool-bin/pool.sh" paths 2>/dev/null | sed -n 's/^SLOTS_DIR=//p' || true)"
+[ -n "$SLOTS_DIR" ] && { mkdir -p "$SLOTS_DIR" 2>/dev/null || true; ADD_DIRS+=("$SLOTS_DIR"); }
+[ -d "${HOME}/Herd" ] && ADD_DIRS+=("${HOME}/Herd")
+if [ ${#EXTRA_DIRS[@]} -gt 0 ]; then ADD_DIRS+=("${EXTRA_DIRS[@]}"); fi
+
+ADD_DIR_ARGS=()
+for d in "${ADD_DIRS[@]}"; do ADD_DIR_ARGS+=(--add-dir "$d"); done
 
 echo "conveyor-launch: permission-mode=$PERMISSION_MODE" >&2
+echo "conveyor-launch: add-dirs=${ADD_DIRS[*]}" >&2
 
 if [ -n "$USE_INSTALLED" ]; then
   echo "conveyor-launch: using the installed plugin (--installed passed)" >&2
-  exec claude --add-dir "${HOME}/Herd" --add-dir "${HOME}/.conveyor" \
+  exec claude "${ADD_DIR_ARGS[@]}" \
     --permission-mode "$PERMISSION_MODE" -p "$PROMPT"
 else
   echo "conveyor-launch: dev mode — loading plugin from $PLUGIN_ROOT" >&2
   exec claude --plugin-dir "$PLUGIN_ROOT" \
-    --add-dir "${HOME}/Herd" --add-dir "${HOME}/.conveyor" \
+    "${ADD_DIR_ARGS[@]}" \
     --permission-mode "$PERMISSION_MODE" \
     -p "$PROMPT"
 fi

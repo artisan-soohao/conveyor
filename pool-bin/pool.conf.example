@@ -1,0 +1,40 @@
+# .conveyor/pool.conf — settings for Conveyor's worktree pool (pool-bin/pool.sh).
+#
+# Commit this file to the repo: it is plain shell, read on macOS, Linux and
+# Windows (Git Bash) alike, so keep paths out of it unless every teammate's
+# machine has them. Per-user overrides go in ~/.conveyor/pool.conf.
+# Every setting is optional; the defaults are shown.
+
+# Branch new tickets start from. Default: the remote's default branch.
+#POOL_BASE_BRANCH=main
+
+# Branch `claim <ticket> --release-dev` starts from. Unset disables --release-dev.
+#POOL_DEV_BRANCH=
+
+# Where composer.json / artisan / package.json live, relative to the repo root.
+#POOL_APP_SUBDIR=
+
+# Branch names. {ticket} is the lower-cased ticket key, {date} is YYYY-MM-DD.
+#POOL_BRANCH_TEMPLATE='{ticket}'
+#POOL_RELEASE_BRANCH_TEMPLATE='release-dev/{date}/{ticket}'
+
+# Glob a lower-cased ticket key must match.
+#POOL_TICKET_PATTERN='*-*'
+
+# How many warm worktrees to keep. Each one costs a full vendor/ + node_modules/.
+#POOL_SLOT_COUNT=5
+
+# Layout. Default: slots in <parent of repo>/pool/slot-N, state in <slots>/.pool.
+#POOL_SLOTS_DIR=
+#POOL_STATE_DIR=
+#POOL_SLOT_PREFIX=slot-
+#POOL_REMOTE=origin
+
+# Extra flags for composer install. Default: on Windows only,
+# "--ignore-platform-req=ext-pcntl --ignore-platform-req=ext-posix".
+#POOL_COMPOSER_EXTRA=
+
+# fast | full | auto (full between NIGHT_START and NIGHT_END, fast otherwise).
+#POOL_DEPS_MODE=auto
+#POOL_NIGHT_START=0
+#POOL_NIGHT_END=6
