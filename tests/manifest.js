@@ -41,7 +41,7 @@ else ok(`name "${plugin.name}" is kebab-case`);
 
 const KNOWN = new Set(['name','displayName','version','description','author','homepage','repository',
   'license','keywords','metadata','skills','commands','agents','workflows','hooks','mcpServers',
-  'outputStyles','lspServers','experimental','userConfig','channels','dependencies','defaultEnabled']);
+  'outputStyles','lspServers','experimental','userConfig','channels','dependencies','defaultEnabled','types']);
 for (const k of Object.keys(plugin)) if (!KNOWN.has(k)) bad(`unknown manifest key "${k}"`);
 
 // These take FILE paths and REPLACE the default directory — the exact trap that
