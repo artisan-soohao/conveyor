@@ -208,6 +208,22 @@ Invoke `conveyor-test-author`. It can only touch test-path files
 
 ## 10. Review ⇄ fix — the proof-ledger loop (shared budget, max `stages.review.max_fix_loops`)
 
+**Device switch — check first.** Review spends the account of whoever runs
+Conveyor, so it is OFF unless this machine opted in (`~/.conveyor2/review.on`,
+toggled from the `/conveyor-review` pane; `CONVEYOR_REVIEW=1`/`0` overrides):
+
+```bash
+node -e "const f=require('path').join(require('os').homedir(),'.conveyor2','review.on');const v=process.env.CONVEYOR_REVIEW;console.log(v==='1'||(v!=='0'&&require('fs').existsSync(f))?'REVIEW_ON':'REVIEW_OFF')"
+```
+
+- `REVIEW_OFF` → **skip all of §10**: `journal.js set review skipped-device`,
+  go to §11. There, an `assertion` red goes straight to the owning agent
+  (implementer for source, test-author for tests) and still spends the shared
+  fix-loop budget, and green condition 3 is waived. The §12 report says
+  "review: skipped (disabled on this device)". (The engine itself also exits 0
+  with `verdict: "skipped"` when off, so the pre-push hook skips too.)
+- `REVIEW_ON` → run §10 as written below.
+
 Review here is the **same engine the KB pre-push hook runs**
 (`${CLAUDE_PLUGIN_ROOT}/review/engine.js`). There is one review loop, not two:
 the ledger this stage builds is the ledger the push gate later re-checks, and a
@@ -329,7 +345,8 @@ exists to catch.
      verification (fails on base, passes on branch) was actually done,
   3. the end goal is proven — the last `review-rN.json` has `verdict: "pass"`,
      `goals_present: true`, every `kind: "goal"` item `proven`, and the
-     reviewer's `test_quality` is `"adequate"` (no test weakened).
+     reviewer's `test_quality` is `"adequate"` (no test weakened). Waived
+     when §10 was skipped by the device switch.
 
   If any of the three is unmet even with exit 0, this is **not** green: stop
   as needs-human, naming which of the three failed. Only if all three hold,

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.0 — per-device review switch
+
+Code review runs on the account of whoever runs Conveyor, so each machine now
+opts in. Review is OFF unless `~/.conveyor2/review.on` exists
+(`CONVEYOR_REVIEW=1`/`0` overrides).
+
+- `review/engine.js` — `run`/`goals` exit 0 with `verdict: "skipped"` when off,
+  so the run skill (§10) and the KB pre-push hook both skip.
+- `skills/run/SKILL.md` — §10 checks the switch first; §11 green condition 3 is
+  waived when review was skipped.
+- `/conveyor-review` pane (`hooks/review-toggle.tsx`) — shows the state and
+  flips the switch from the app.
+
 ## 0.1.0 — M0
 
 Skeleton, contract, and enforcement. Nothing pushes; nothing writes to the

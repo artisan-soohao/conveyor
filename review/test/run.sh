@@ -11,7 +11,7 @@ cd "$T" && git init -q -b main && git config user.email t@t && git config user.n
 echo 'a' > f.js && git add . && git commit -qm base && git checkout -qb agmo/kb-1
 echo 'b' > f.js && git commit -qam one
 echo '{"goals":[{"id":"G1","claim":"x is rejected","proof":{"type":"test","detail":"test_x"}}]}' > goals.json
-export KB_REVIEW_CLAUDE="$FAKE" KB_REVIEW_TEST_CMD="node --test" KB_REVIEW_TEST_CWD="."
+export CONVEYOR_REVIEW=1 KB_REVIEW_CLAUDE="$FAKE" KB_REVIEW_TEST_CMD="node --test" KB_REVIEW_TEST_CWD="."
 run() { FAKE_CLAUDE_SCRIPT="$T/$1.json" node "$ENGINE" run --repo . --base main --head HEAD --key agmo/kb-1 --ticket KB-1 --require-goals --state-dir "$T/st" >/dev/null 2>&1; echo $?; }
 node "$ENGINE" goals --repo . --ticket KB-1 --file goals.json --state-dir "$T/st" 2>/dev/null
 
@@ -67,5 +67,11 @@ next; check "$(proof "[$A_OK]" 'A::t1 ; B::t2')" unproven "multi-test ref: one n
 next; check "$(proof "[$A_OK,$B_BAD]" 'A::t1 ; B::t2')" unproven "multi-test ref: one failed"
 next; check "$(proof "[$A_FUMBLED,$A_OK]" 'A::t1')" proven "fumbled run then passing re-run counts"
 next; check "$(proof "[$A_OK]" 'A::t1')" proven "single test ref unchanged"
+
+# device switch: off (no flag, CONVEYOR_REVIEW unset) -> skipped, exit 0, no agent call
+H="$T/home-off"; mkdir -p "$H"
+HOME="$H" USERPROFILE="$H" CONVEYOR_REVIEW= FAKE_CLAUDE_SCRIPT=/nonexistent node "$ENGINE" run --repo . --base main --head HEAD --key agmo/kb-1 --json "$T/skip.json" --state-dir "$T/st-off" >/dev/null 2>&1
+check "$?" 0 "review off on device: run exits 0"
+check "$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1])).verdict)' "$T/skip.json")" skipped "review off on device: verdict skipped"
 
 exit $fail

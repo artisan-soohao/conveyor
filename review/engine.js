@@ -74,6 +74,25 @@ const CFG = {
 const log = (...m) => process.stderr.write('[kb-review] ' + m.join(' ') + '\n');
 function die(msg, code = 2) { log('ERROR: ' + msg); process.exit(code); }
 
+// ---------- per-device switch ----------
+// Review spends the account of whoever runs it, so each machine opts in:
+// it runs only when ~/.conveyor2/review.on exists (toggle it from the
+// /conveyor-review pane). CONVEYOR_REVIEW=1 / =0 overrides the file.
+const REVIEW_FLAG = path.join(require('os').homedir(), '.conveyor2', 'review.on');
+function reviewEnabled() {
+  if (env.CONVEYOR_REVIEW === '1') return true;
+  if (env.CONVEYOR_REVIEW === '0') return false;
+  return fs.existsSync(REVIEW_FLAG);
+}
+if ((cmd === 'run' || cmd === 'goals') && !reviewEnabled()) {
+  log(`review disabled on this device (no ${REVIEW_FLAG}); skipping, treated as pass`);
+  if (cmd === 'run' && args.json) {
+    fs.writeFileSync(path.resolve(args.json),
+      JSON.stringify({ verdict: 'skipped', reason: 'review disabled on this device' }, null, 2));
+  }
+  process.exit(0);
+}
+
 // ---------- git ----------
 const repo = path.resolve(args.repo || process.cwd());
 function git(gargs, opts = {}) {
